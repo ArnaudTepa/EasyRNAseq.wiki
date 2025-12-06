@@ -8,268 +8,208 @@ Below is a step‑by‑step command‑line workflow with inline comments (`#`).
 
 ---
 
-### 0) Recommended folder layout and variables
-
-# Set once per session to make commands shorter and reproducible
-PROJECT_ROOT=/ABSOLUTE/PATH/TO/PROJECT
-RAW=${PROJECT_ROOT}/data/fastq
-REF=${PROJECT_ROOT}/config/reference
-OUT=${PROJECT_ROOT}/outputs
-BAM=${OUT}/bam
-COUNTS=${OUT}/counts
-VAR=${OUT}/variants
-PLOTS=${PROJECT_ROOT}/figures
-META=${PROJECT_ROOT}/data/metadata
-
-# Create output dirs if they don't exist
-mkdir -p "$OUT" "$BAM" "$COUNTS" "$VAR" "$PLOTS" "$META"
+## Pipeline for RNAseq Analysis
 
 ---
 
-### 1) Quality checking
+## 1. Quality Checking
+### Note: It is advised to change the name of each raw data at the beginning
 
-# NOTE: It is advised to (re)name raw files consistently at the beginning,
-# e.g., SAMPLEID_R1.fastq.gz / SAMPLEID_R2.fastq.gz
-
-# Run FastQC on all FASTQ files and summarize with MultiQC
-# USAGE: fastqc.sh INPUT_DIR OUTPUT_DIR
-bash path/to/fastqc.sh "$RAW" "$OUT/qc"
-
-# Optional: run MultiQC if not included inside fastqc.sh
-multiqc "$OUT/qc" -o "$OUT/qc"
+```bash
+path/to/./fastqc.sh path/to/input_dir path/to/output_dir
+```
 
 ---
 
-### 2) Mapping with HISAT2
+## 2. Mapping using HISAT2 (if everything is ok with quality)
 
-# Proceed only if QC is acceptable (adapter/quality issues resolved)
-# USAGE: mapping_hisat2.sh HISAT2_INDEX_DIR READS_DIR OUTPUT_BAM_DIR
-bash path/to/mapping_hisat2.sh "$REF/hisat2_index" "$RAW" "$BAM"
-
-# Ensure coordinate-sorted, indexed BAMs exist (samtools sort/index if needed)
-# Example:
-# samtools sort -@ 8 -o ${BAM}/SAMPLE.sorted.bam ${BAM}/SAMPLE.bam
-# samtools index ${BAM}/SAMPLE.sorted.bam
+```bash
+path/to/./mapping_hisat2.sh path/to/hisat2_index path/to/read_dir path/to/output_dir
+```
 
 ---
 
-### 3) Generate counts with featureCounts and curate
+## 3. Generate the Count using featureCounts and Curate It
 
-# Thread count (-T), paired-end (-p), multi-mapping (-M), multi-overlap (-O)
-# Count CDS features (-t CDS), grouping by gene_id attribute (-g gene_id)
-# Adjust -a to GTF/GFF file as appropriate
-featureCounts -T 40 -p -M -O \
-  -t CDS -g gene_id \
-  -a ${REF}/annotation.gff \
-  -o ${COUNTS}/COUNTS_raw.txt \
-  --countReadPairs ${BAM}/*.sorted.bam
+```bash
+featureCounts -T 40 -p -M -O -t CDS -g gene_id -a path/to/reference/annotation.gff -o path/to/output_dir/$output_name.txt --countReadPairs path/to/sorted/bam/*.sorted.bam
 
-# Curate table:
-# - remove first header line, keep feature column + sample columns
-# - clean path prefixes so column headers are just sample names
-cat ${COUNTS}/COUNTS_raw.txt \
-  | tail -n +2 \
-  | cut -f1,6- \
-  | perl -ne '$_=~s/\.\.\/alignment\///g; print $_' \
-  > ${COUNTS}/COUNTS_parsed.txt
+cat path/to/output_dir/$output_name.txt | tail -n+2 | cut -f1,6- | perl -ne '$_=~s/\.\.\/alignment\///g; print $_' > path/to/output_dir/$output_name.parsed.txt
+```
 
 ---
 
-### 4) Differential expression with DESeq2 and figure prep
+## 4. Run DESeq2 R Script and Prepare Output
+### Notes:
+- Check all parameters before running
+- Prepare all required input files like in the attached model
 
-# NOTE: Check parameters (contrasts, thresholds) and ensure all required
-# inputs (sample sheet, group labels) follow the provided templates.
+```bash
+Rscript Script_DESEQ2.R
+```
 
-# Run DESeq2 contrasts (R–S, R–C, C–S; and dose: 10×–1×, 5×–1×, 10×–5×)
-# This script should read counts + metadata and produce tables for each contrast.
-Rscript path/to/Script_DESEQ2.R \
-  --counts ${COUNTS}/COUNTS_parsed.txt \
-  --meta ${META}/sample_sheet.csv \
-  --out ${OUT}/deseq2
+### Inspect the output manually and select candidate genes
 
-# Inspect output tables; shortlist candidate genes as needed.
-
-# Generate volcano plots and Venn diagrams for the selected contrasts
-Rscript path/to/Script_volcano_venn_plot.R \
-  --deseq_dir ${OUT}/deseq2 \
-  --out ${PLOTS}/fig1_fig2
+```bash
+Rscript Script_volcano_venn_plot.R
+```
 
 ---
 
-### 5) (Optional) Merge BAM files
+## 5. Merge BAM Files
 
-# If you need merged BAMs per group/condition (e.g., for mpileup from pooled data)
-# USAGE: Merged_bam.sh INPUT_BAM_DIR
-bash path/to/Merged_bam.sh "$BAM"
-
----
-
-### 6) Variant calling: mpileup → sync → VCF
-
-# This wrapper should:
-#  - create mpileup using samtools (with appropriate min MAPQ/baseQ)
-#  - create a sync file (pooled format) if using PoPoolation2 tools
-#  - call variants with VarScan2 to produce a VCF
-# USAGE:
-# Variant_call.sh POP2_MP2SYNC SCRIPT  REF_FASTA REF_FASTA_FAI BAM_DIR WORK_DIR VARSCAN_JAR
-bash path/to/Variant_call.sh \
-  path/to/popoolation2_1201/mpileup2sync.pl \
-  ${REF}/AgamP4.fa \
-  ${REF}/AgamP4.fa.fai \
-  "$BAM" \
-  "$VAR" \
-  path/to/VarScan.jar
+```bash
+path/to/./Merged_bam.sh path/to/bam_files
+```
 
 ---
 
-### 7) Fisher’s exact test (PoPoolation2)
+## 6. Generate mpileup, sync, and VCF Files
 
-# Compare allele frequencies between groups (e.g., resistant vs control)
-# USAGE: fisher.sh SYNC_FILE POP2_FISHER_TEST OUTPUT_DIR SAMPLE_DEFINITION
-# SAMPLE_DEFINITION lists groups/contrasts (see your template)
-bash path/to/fisher.sh \
-  ${VAR}/all_samples.sync \
-  path/to/popoolation2_1201/fisher-test.pl \
-  ${VAR}/fisher \
-  ${META}/sample_contrasts.txt
+```bash
+path/to/./Variant_call.sh path/to/popoolation2_1201/mpileup2sync.pl path/to/reference.fasta path/to/reference.fasta.fai BAM_DIR WORK_DIR VARSCAN_PATH
+```
 
 ---
 
-### 8) Annotation & filtering with SnpEff / SnpSift
+## 7. Fisher Exact Test
 
-# 8.1 Rename samples in VCF for clarity
-# USAGE: rename_vcf.sh INPUT_VCF SAMPLE_MAP OUTPUT_VCF
-# SAMPLE_MAP: two columns (old_id \t new_id)
-bash path/to/rename_vcf.sh \
-  ${VAR}/merged.vcf \
-  ${META}/sample_map.txt \
-  ${VAR}/renamed.vcf
+```bash
+path/to/./fisher.sh path/to/sync_file path/to/popoolation2_1201/fisher-test.pl OUTPUT_DIR path/to/sample.txt
+```
 
-# 8.2 Annotate with SnpEff
-# -c: config file; -stats/-csvStats: summary outputs
-# -chr: restrict to chromosomes of interest if desired (e.g., 2L, 2R, 3L, 3R, X)
-# Ref_Name must match a valid SnpEff database entry configured in snpEff.config
-cat ${VAR}/renamed.vcf \
-  | java -Xmx16g -jar path/to/snpEff/snpEff.jar \
-      -c path/to/snpEff/snpEff.config \
-      -csvStats ${VAR}/renamed.snpeff.csv \
-      -stats    ${VAR}/renamed.snpeff.html \
-      -chr 2L,2R,3L,3R,X \
-      -v AgamP4 \
-  > ${VAR}/renamed.ann.vcf
+---
 
-# 8.3 Extract TSV with annotation + per-sample allele frequencies
-cat ${VAR}/renamed.ann.vcf \
+## 8. Annotation and Filtering using SnpEff
+
+### Rename Samples from VCF
+
+```bash
+path/to/./rename_vcf.sh path/to/merged.vcf path/to/sample.txt path/to/VCF_with_new_name.vcf
+```
+
+### Annotate VCF File with SnpEff
+
+```bash
+cat path/to/VCF_with_new_name.vcf \
+  | java -Xmx2000g -jar path/to/snpEff/snpEff.jar \
+    -c path/to/snpEff/snpEff.config \
+    -csvStats path/to/VCF_with_new_name.csv \
+    -stats path/to/VCF_with_new_name.html \
+    -chr 'list of chrom of interest' \
+    -v Ref_Name \
+  > path/to/VCF_with_new_name.ann.vcf
+```
+
+### Extract TSV File Containing All Frequencies
+
+```bash
+cat path/to/VCF_with_new_name.ann.vcf \
   | path/to/snpEff/scripts/vcfEffOnePerLine.pl \
-  | java -jar path/to/snpEff/SnpSift.jar extractFields -e "NA" - \
-      CHROM POS REF ALT \
-      "ANN[*].EFFECT" "ANN[*].IMPACT" "ANN[*].HGVS_C" "ANN[*].HGVS_P" "ANN[*].GENE" "ANN[*].GENEID" \
-      "GEN[*].FREQ" \
-  > ${VAR}/renamed.ann.tsv
+  | java -jar path/to/snpEff/SnpSift.jar extractFields -e "NA" - CHROM POS REF ALT \
+    "ANN[*].EFFECT" "ANN[*].IMPACT" "ANN[*].HGVS_C" "ANN[*].HGVS_P" "ANN[*].GENE" "ANN[*].GENEID" \
+    "GEN[*].FREQ" \
+    > path/to/VCF_with_new_name.ann.tsv
+```
 
 ---
 
-### 9) PCA and clustering (candidate transcripts subset + PLINK)
+## 9. PCA and Clustering Analysis
 
-# Filter VCF by candidate transcript regions using a BED (chrom start end)
-bgzip -c ${VAR}/renamed.vcf > ${VAR}/renamed.vcf.gz
-bcftools index -t ${VAR}/renamed.vcf.gz
+### Filtering of Transcripts using BED File
 
-bcftools view -R ${META}/selected_candidates.bed \
-  ${VAR}/renamed.vcf.gz -O v -o ${VAR}/renamed_candidates.vcf
+```bash
+bgzip -c path/to/VCF_with_new_name.vcf > path/to/VCF_with_new_name.vcf.gz
+bcftools index -t path/to/VCF_with_new_name.vcf.gz
 
-# PLINK pipeline
-VCF=${VAR}/renamed_candidates.vcf
+bcftools view -R path/to/selected_candidates.bed path/to/VCF_with_new_name.vcf.gz -O v -o path/to/VCF_with_new_name_transcript.vcf
+```
 
-# 9.1 Convert to PLINK bed/bim/fam (retain extra chromosomes if needed)
-plink \
-  --vcf "$VCF" \
+### Plink Pipeline
+
+#### Define Input VCF
+```bash
+VCF=path/to/VCF_with_new_name_transcript.vcf
+```
+
+#### Step 1: Apply Basic QC Filters (Missingness)
+```bash
+path/to/plink \
+  --vcf $VCF \
   --double-id \
   --allow-extra-chr \
   --set-missing-var-ids @:# \
   --make-bed \
-  --out ${VAR}/plink_nofilter
+  --out out_prefix_nofilter
+```
 
-# 9.2 LD pruning (window=50 SNPs, step=10, r^2 threshold=0.1; tune as needed)
-plink \
-  --bfile ${VAR}/plink_nofilter \
+#### Step 2: LD Pruning
+```bash
+path/to/plink \
+  --bfile out_prefix_nofilter \
   --indep-pairwise 50 10 0.1 \
-  --out ${VAR}/plink_prune \
+  --out out_prefix_prune \
   --allow-extra-chr
+```
 
-# 9.3 PCA on pruned variants
-plink \
-  --bfile ${VAR}/plink_nofilter \
-  --extract ${VAR}/plink_prune.prune.in \
+#### Step 3: Extract Pruned SNPs and Run PCA
+```bash
+path/to/plink \
+  --bfile out_prefix_nofilter \
+  --extract out_prefix_prune.prune.in \
   --pca 20 \
-  --out ${VAR}/plink_PCA \
+  --out out_prefix_PCA \
   --allow-extra-chr
+```
 
-# 9.4 Distance matrix (optional)
-plink \
-  --bfile ${VAR}/plink_nofilter \
-  --extract ${VAR}/plink_prune.prune.in \
+#### Step 4: Distance Matrix
+```bash
+path/to/plink \
+  --bfile out_prefix_nofilter \
+  --extract out_prefix_prune.prune.in \
   --distance square \
   --const-fid \
-  --out ${VAR}/plink_distance \
+  --out out_prefix_distance \
   --allow-extra-chr
+```
 
-# 9.5 Plot structure / PCA in R (provide your plotting script)
-Rscript path/to/Script_population_structure.R \
-  --pca ${VAR}/plink_PCA.eigenvec \
-  --out ${PLOTS}/structure
-
----
-
-### 10) Diversity metrics for candidate genes (Grenedalf)
-
-# Ensure a clean sync file (sorted, unique POS per CHR)
-sort -k1,1 -k2,2n ${VAR}/all_samples.sync > ${VAR}/all_samples.sorted.sync
-awk '!seen[$1,$2]++' ${VAR}/all_samples.sorted.sync > ${VAR}/all_samples.sorted.clean.sync
-
-# FST across candidate intervals
-# USAGE: fst_grenedalf_sync.sh SYNC OUT_DIR POOL_SIZE THREADS PREFIX GRENEDALF_PATH BED FILE_SUFFIX SAMPLE_FILE
-bash path/to/fst_grenedalf_sync.sh \
-  ${VAR}/all_samples.sorted.clean.sync \
-  ${VAR}/grenedalf \
-  POOL_SIZE_FILE_OR_VALUE \
-  8 \
-  fst_candidates \
-  path/to/grenedalf \
-  ${META}/candidates.bed \
-  _cand \
-  ${META}/sample_groups.txt
-
-# Nucleotide diversity (π) and Tajima’s D across candidates
-bash path/to/diversity_grenedalf_sync.sh \
-  ${VAR}/all_samples.sorted.clean.sync \
-  ${VAR}/grenedalf \
-  POOL_SIZE_FILE_OR_VALUE \
-  8 \
-  div_candidates \
-  path/to/grenedalf \
-  ${META}/candidates.bed \
-  _cand \
-  ${META}/sample_groups.txt
+#### Step 5: Run R Population Structure Script
+```bash
+Rscript Script_volcano_venn_plot.R
+```
 
 ---
 
-### 11) Visualization: FST, π, Tajima’s D, SNP heatmaps
+## 10. Compute Diversity Metrics for Candidate Genes
 
-# Produce integrated plots (selection scans, diversity summaries, SNP heatmap with p-values)
-Rscript path/to/visual_TWAS.R \
-  --fst ${VAR}/grenedalf/fst_candidates_results.tsv \
-  --pi  ${VAR}/grenedalf/div_candidates_pi.tsv \
-  --tajimasd ${VAR}/grenedalf/div_candidates_tajd.tsv \
-  --snp ${VAR}/renamed.ann.tsv \
-  --out ${PLOTS}/fig3_fig5
+### Ensure a Clean Sync File
+
+#### Sort by Chromosome and Position
+```bash
+sort -k1,1 -k2,2n path/to/sync_file > path/to/sync_file_sorted
+```
+
+#### Remove Duplicates
+```bash
+awk '!seen[$1,$2]++' path/to/sync_file_sorted > path/to/sync_file_sorted_clean
+```
+
+#### Run FST Script
+```bash
+path/to/./fst_grenedalf_sync.sh sync_file output_dir pool_size threads prefix grenedalf_path bed_file file_suffix sample_file
+```
+
+#### Run Diversity Script
+```bash
+path/to/./diversity_grenedalf_sync.sh sync_file output_dir pool_size threads prefix grenedalf_path bed_file file_suffix sample_file
+```
 
 ---
 
-## Notes & Best Practices
+## 11. Visualize FST, Nucleotide Diversity, Tajima’s D, and Heatmap of SNPs
 
-# DEG thresholds used in the paper: FDR < 0.05; abs(FC) ≥ 2 (field vs lab) and ≥ 1.5 (within-field dose response).
-# RNA‑seq SNPs are limited to expressed regions and may be affected by allele‑specific expression (ASE); interpret selection cautiously.
-# For VGSC/kdr, RNA‑seq may miss some variants; confirm with targeted genotyping where possible.
-# Keep a config/params.yaml with paths, thresholds, and sample grouping for reproducibility.
-# Version‑control your outputs (figures/tables) by date-stamped folders or Git tags.
+```bash
+Rscript visual_TWAS.R
+```
+```
+
