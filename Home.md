@@ -1,4 +1,4 @@
-Welcome to the EasyRNAseq wiki!
+## Welcome to the EasyRNAseq wiki!
 
 
 ## 🚀 Pipeline for RNA‑seq & Polymorphism Analysis
