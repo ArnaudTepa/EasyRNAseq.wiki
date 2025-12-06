@@ -8,10 +8,6 @@ Below is a step‑by‑step command‑line workflow with inline comments (`#`).
 
 ---
 
-## Pipeline for RNAseq Analysis
-
----
-
 ## 1. Quality Checking
 ### Note: It is advised to change the name of each raw data at the beginning
 
@@ -210,6 +206,5 @@ path/to/./diversity_grenedalf_sync.sh sync_file output_dir pool_size threads pre
 
 ```bash
 Rscript visual_TWAS.R
-```
 ```
 
